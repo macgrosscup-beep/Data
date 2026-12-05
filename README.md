@@ -1,4 +1,4 @@
-# Mac_Data
+# Data
 
 Leaf scans and trait data (`masters_data.xlsx`) from Cockroach Bay Preserve,
 Emerson Point Preserve and Fort De Soto.
