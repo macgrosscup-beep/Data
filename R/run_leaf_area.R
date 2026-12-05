@@ -23,6 +23,11 @@ scan_dpi <- 600
 output_dir <- "output"
 output_csv <- file.path(output_dir, "leaf_area_estimates.csv")
 
+# Binary leaf/non-leaf masks (intermediate products), mirroring the scan folders.
+# PNG rather than PFTC's tiff: lossless for a binary mask, ~100x smaller at 600 dpi.
+mask_dir <- file.path(output_dir, "masks")
+mask_format <- "png"
+
 if (!dir.exists(output_dir)) dir.create(output_dir)
 
 #------------------------------
@@ -41,11 +46,14 @@ use_fallback <- !isTRUE(imagej_check$ok)
 results <- lapply(names(site_dirs), function(site_code) {
   message("Processing site: ", site_dirs[[site_code]])
 
+  # Per-site csv is written as each site finishes.
   res <- batch_estimate_leaf_area(
     input_dir = site_dirs[[site_code]],
-    output_csv = tempfile(fileext = ".csv"),
+    output_csv = file.path(output_dir, paste0("leaf_area_", site_code, ".csv")),
     dpi = scan_dpi,
     imagej_path = imagej_path,
+    mask_dir = file.path(mask_dir, site_dirs[[site_code]]),
+    mask.format = mask_format,
     allow_fallback = use_fallback
   )
 
@@ -61,6 +69,7 @@ results <- do.call(rbind, results)
 
 project_root <- normalizePath(".", winslash = "/")
 results$scan_path <- sub(paste0("^", project_root, "/"), "", results$scan_path)
+results$mask_path <- sub(paste0("^", project_root, "/"), "", results$mask_path)
 
 path_parts <- strsplit(results$scan_path, "/", fixed = TRUE)
 
@@ -70,8 +79,8 @@ results$species_folder <- vapply(path_parts, `[`, character(1), 3)
 results$replicate <- as.integer(sub(".*_([0-9]+)\\.[A-Za-z]+$", "\\1", results$scan_name))
 
 results <- results[, c("site_code", "site", "plot", "species_folder", "replicate",
-                       "scan_name", "scan_path", "dpi_used", "n_parts", "area_cm2",
-                       "method", "status", "error")]
+                       "scan_name", "scan_path", "mask_path", "dpi_used", "n_parts",
+                       "area_cm2", "method", "status", "error")]
 
 results <- results[order(results$site_code, results$plot,
                          results$species_folder, results$replicate), ]

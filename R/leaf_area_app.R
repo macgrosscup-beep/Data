@@ -75,7 +75,10 @@ run_ij_no_pause <- function(path.imagej,
                             upper.circ = 1,
                             prefix = "\\.|-",
                             log = TRUE,
-                            save.image = FALSE) {
+                            save.image = FALSE,
+                            mask.format = c("tiff", "png")) {
+  mask.format <- match.arg(mask.format)
+  mask.ext <- if (mask.format == "png") ".png" else ".tif"
   if (!requireNamespace("LeafArea", quietly = TRUE)) {
     stop("Package 'LeafArea' is required.")
   }
@@ -122,7 +125,7 @@ run_ij_no_pause <- function(path.imagej,
     "setAutoThreshold(\"Minimum\");\n",
     "run(\"Analyze Particles...\", \"size=", size.arg, " circularity=", circ.arg, " show=Masks display clear record\");\n",
     "saveAs(\"Measurements\", dir2+list[i]+\".txt\");\n",
-    if (save.image) "saveAs(\"tiff\", dir+list[i]+\"_mask.tif\");\n" else "",
+    if (save.image) paste0("saveAs(\"", mask.format, "\", dir+list[i]+\"_mask", mask.ext, "\");\n") else "",
     "}\n"
   )
 
@@ -225,6 +228,7 @@ estimate_leaf_area_one_fallback <- function(image_path, dpi_used) {
     n_parts = NA_real_,
     area_cm2 = area_cm2,
     method = "fallback_magick",
+    mask_path = NA_character_,
     stringsAsFactors = FALSE
   )
 }
@@ -242,7 +246,16 @@ estimate_leaf_area_one <- function(image_path,
                                    trim.pixel = 60,
                                    trim.pixel2 = 150,
                                    save.image = FALSE,
+                                   mask_dir = NULL,
+                                   mask.format = c("tiff", "png"),
                                    allow_fallback = TRUE) {
+  mask.format <- match.arg(mask.format)
+
+  # PFTC-style: keep the binary leaf/non-leaf mask as an intermediate product.
+  if (!is.null(mask_dir)) {
+    save.image <- TRUE
+    dir.create(mask_dir, recursive = TRUE, showWarnings = FALSE)
+  }
   if (!requireNamespace("LeafArea", quietly = TRUE)) {
     stop("Package 'LeafArea' is required. Install with remotes::install_github('richardjtelford/LeafArea').")
   }
@@ -282,10 +295,25 @@ estimate_leaf_area_one <- function(image_path,
       trim.pixel.right = trim.pixel2,
       low.size = low.size,
       log = TRUE,
-      save.image = save.image
+      save.image = save.image,
+      mask.format = mask.format
     ),
     silent = TRUE
   )
+
+  # Copy the mask out of the temp dir before it is cleaned.
+  mask_path <- NA_character_
+  if (!is.null(mask_dir) && !inherits(area, "try-error")) {
+    mask_tmp <- list.files(tmp_dir, pattern = "_mask\\.(tif|png)$", full.names = TRUE)
+    if (length(mask_tmp) == 1) {
+      mask_path <- file.path(
+        mask_dir,
+        paste0(tools::file_path_sans_ext(basename(image_path)), "_mask.", tools::file_ext(mask_tmp))
+      )
+      file.copy(mask_tmp, mask_path, overwrite = TRUE)
+      mask_path <- normalizePath(mask_path, winslash = "/", mustWork = FALSE)
+    }
+  }
 
   # Ensure temp dir is cleaned even if run.ij errors.
   unlink(list.files(tmp_dir, full.names = TRUE), recursive = TRUE, force = TRUE)
@@ -317,6 +345,7 @@ estimate_leaf_area_one <- function(image_path,
     n_parts = n_parts,
     area_cm2 = area_cm2,
     method = "pftc_runij",
+    mask_path = mask_path,
     stringsAsFactors = FALSE
   )
 }
@@ -335,6 +364,8 @@ estimate_leaf_area_one <- function(image_path,
 #' @param low.size run.ij parameter; lower object-size cutoff.
 #' @param trim.pixel run.ij parameter; left trim to remove scan artifacts.
 #' @param trim.pixel2 run.ij parameter; right trim to remove artifacts.
+#' @param mask_dir Optional folder for binary leaf masks; subfolders of input_dir are mirrored.
+#' @param mask.format Mask file format: "tiff" (PFTC default) or "png" (much smaller).
 #' @param allow_fallback If TRUE, fallback to a local thresholding method when ImageJ is unavailable.
 #' @param recursive Search subfolders recursively.
 #' @return Data frame with one row per scan.
@@ -346,8 +377,12 @@ batch_estimate_leaf_area <- function(input_dir,
                                      low.size = 0.005,
                                      trim.pixel = 60,
                                      trim.pixel2 = 150,
+                                     mask_dir = NULL,
+                                     mask.format = c("tiff", "png"),
                                      allow_fallback = TRUE,
                                      recursive = TRUE) {
+  mask.format <- match.arg(mask.format)
+  input_dir <- sub("[/\\\\]+$", "", input_dir)
   if (!dir.exists(input_dir)) {
     stop("input_dir does not exist: ", input_dir)
   }
@@ -366,6 +401,15 @@ batch_estimate_leaf_area <- function(input_dir,
   }
 
   out <- lapply(files, function(f) {
+    message("  ", f)
+
+    # Mirror input_dir's subfolders under mask_dir.
+    f_mask_dir <- NULL
+    if (!is.null(mask_dir)) {
+      rel_dir <- dirname(substring(f, nchar(input_dir) + 2))
+      f_mask_dir <- if (rel_dir == ".") mask_dir else file.path(mask_dir, rel_dir)
+    }
+
     tryCatch(
       {
         res <- estimate_leaf_area_one(
@@ -376,6 +420,8 @@ batch_estimate_leaf_area <- function(input_dir,
           low.size = low.size,
           trim.pixel = trim.pixel,
           trim.pixel2 = trim.pixel2,
+          mask_dir = f_mask_dir,
+          mask.format = mask.format,
           allow_fallback = allow_fallback
         )
         res$status <- "ok"
@@ -390,6 +436,7 @@ batch_estimate_leaf_area <- function(input_dir,
           n_parts = NA_real_,
           area_cm2 = NA_real_,
           method = NA_character_,
+          mask_path = NA_character_,
           status = "error",
           error = conditionMessage(e),
           stringsAsFactors = FALSE

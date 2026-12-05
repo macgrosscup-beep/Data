@@ -33,7 +33,14 @@ Run from the project root:
 source("R/run_leaf_area.R")
 ```
 
-The output has one row per scan, with `site_code` (`cbp`, `eps`, `fds`),
+Outputs:
+
+- `output/masks/<site>/<plot>/<species>/<scan>_mask.png`: binary leaf/non-leaf mask for each scan
+  (the image ImageJ measured, after edge trimming). Check these to catch scanner artifacts or missed tissue.
+- `output/leaf_area_<site_code>.csv`: per-site results, written as each site finishes
+- `output/leaf_area_estimates.csv`: all scans combined
+
+The combined output has one row per scan, with `site_code` (`cbp`, `eps`, `fds`),
 `plot`, `species_folder` and `replicate` for joining to `masters_data.xlsx`.
 Note that some folder names differ from the species names in the spreadsheet
 (e.g. `Grass_1`, `Solidago_1`).
